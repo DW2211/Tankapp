@@ -693,7 +693,7 @@ async function handleScan(file) {
     const blob = await compressImage(file);
     pendingReceipt = { blob };
     showReceipt(URL.createObjectURL(blob));
-    $('span', prog).textContent = 'Beleg wird gelesen … (beim ersten Mal lädt die Texterkennung ~10 MB)';
+    $('span', prog).textContent = 'Beleg wird gelesen … das kann bis zu einer halben Minute dauern. Bitte App geöffnet lassen.';
     const r = await scanReceipt(file, (p) => (bar.style.width = `${Math.round(p * 100)}%`));
     const found = [];
     const set = (name, value) => { form[name].value = value; form[name].classList.remove('auto'); form[name].classList.add('scanned'); found.push(name); };

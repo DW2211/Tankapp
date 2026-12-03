@@ -235,8 +235,9 @@ function quality(r) {
 
 export async function scanReceipt(file, onProgress) {
   onProgress?.(0.05);
-  // bis zu drei Durchgänge, jeder weitere nur wenn noch etwas fehlt
-  const passes = window.__ocrCfg?.modes || ['adaptive', 'gray', 'raw'];
+  // bis zu drei Durchgänge, jeder weitere nur wenn noch etwas fehlt.
+  // Graustufen zuerst: liest echte Thermobelege (Shell, TS Koch) am besten.
+  const passes = window.__ocrCfg?.modes || ['gray', 'adaptive', 'raw'];
   let best = null;
   const texts = [];
   for (let i = 0; i < passes.length; i++) {
@@ -249,7 +250,9 @@ export async function scanReceipt(file, onProgress) {
     const r = parseReceipt(data.text);
     if (!best || quality(r) > quality(best)) best = { ...best, ...r };
     else for (const k of ['date', 'station', 'fuel']) if (best[k] == null && r[k] != null) best[k] = r[k];
-    if (best.consistent && best.date && best.station) break; // reicht – zweiter Durchgang spart Zeit
+    // Werte und Datum sicher → fertig. Für die Tankstelle allein höchstens ein weiterer Durchgang,
+    // sonst dauert es bei unbekannten Marken (z. B. freie Tankstellen) auf dem Handy zu lange.
+    if (best.consistent && best.date && (best.station || i >= 1)) break;
   }
   progressCb = null;
   onProgress?.(1);
@@ -263,7 +266,8 @@ const BRANDS = ['ARAL', 'SHELL', 'ESSO', 'TOTALENERGIES', 'TOTAL', 'JET', 'AVIA'
 const N = String.raw`(\d{1,4}(?:[.,]\d{1,3}))`;
 const LITER = String.raw`(?:l|L|I|1|Ltr|Liter|ltr)`;
 const KW_TOTAL = /(SUMME|GESAMT|TOTAL|BETRAG|ZU ZAHLEN|ZAHLBETRAG|BAR\b|EC[- ]?KARTE|GIROCARD|KARTE|VISA|MASTERCARD|MAESTRO|GEGEBEN)/i;
-const KW_TAX = /(MWST|M\s?W\s?ST|UST|NETTO|STEUER|RÜCKGELD|RUECKGELD|ZURÜCK)/i;
+// Beträge, die nicht der bezahlte Preis sind: Steuer, Rückgeld und die Vorab-Reservierung am Tankautomaten
+const KW_TAX = /(MWST|M\s?W\s?ST|UST|NETTO|STEUER|RÜCKGELD|RUECKGELD|ZURÜCK|MAXIMAL|MAX\.?\s?BETRAG|VORAUTORIS|RESERVIER)/i;
 
 function findDate(text) {
   const now = Date.now();
@@ -430,9 +434,13 @@ export function parseReceipt(raw) {
     .replace(/\bSH[E3][L1I|\]]{1,2}(?=\s|$)/gm, 'SHELL').replace(/[E3]SS[O0]/g, 'ESSO').replace(/AR[A4][L1I|]/g, 'ARAL').replace(/\bJ[E3]T\b/g, 'JET');
   const head = upper.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 8).join(' ');
   const brand = BRANDS.find((b) => new RegExp(`\\b${b}\\b`).test(head)) || BRANDS.find((b) => new RegExp(`\\b${b}\\b`).test(upper));
-  const street = lines.slice(0, 10).find((l) => /[a-zäöüß]{3,}(str\.|straße|strasse|weg|allee|platz|ring|damm|chaussee)\s*\d+/i.test(l) || /\b(am|an der|im)\s+[A-ZÄÖÜ][a-zäöü]+\s+\d+/.test(l));
+  // Adresse: „Hauptstraße 12“, „Hersbrucker Str.28“, „Am Markt 2“ – nur die Adresse selbst übernehmen,
+  // OCR-Reste vom Belegrand („N Hersbrucker Str.28 JH“) fallen weg
+  const STREET = /[A-Za-zÄÖÜäöüß.-]{3,}\s?(?:str\.|straße|strasse|weg|allee|platz|ring|damm|chaussee)\s*\d+[a-z]?\b/i;
+  const AT = /\b(?:[Aa]m|[Aa]n der|[Ii]m)\s+[A-ZÄÖÜ][a-zäöü]+\s+\d+[a-z]?\b/;
+  const street = lines.slice(0, 10).map((l) => l.match(STREET) || l.match(AT)).find(Boolean)?.[0];
   const brandName = brand && (brand.length <= 4 ? brand : brand[0] + brand.slice(1).toLowerCase());
-  const streetName = street && street.replace(/^[^A-Za-zÄÖÜäöü]+/, '').split(/,|\b\d{5}\b/)[0].replace(/^(shell|aral|esso|jet|total\w*)\s+(station\s+)?/i, '');
+  const streetName = street?.replace(/^(shell|aral|esso|jet|total\w*)\s+(station\s+)?/i, '');
   if (brand || street) r.station = [brandName, streetName].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
 
   return r;
